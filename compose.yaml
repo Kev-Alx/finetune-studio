@@ -1,0 +1,152 @@
+name: finetune
+
+x-serving: &serving
+  build:
+    context: .
+    target: model
+  image: finetune-serving:1
+  command: ["uvicorn", "tune.serving:create_app", "--factory", "--host", "0.0.0.0", "--port", "8002", "--no-access-log"]
+  environment:
+    TUNE_CONTROL_URL: http://api:8001
+    TUNE_BASE_ROOT: /models
+    TUNE_SERVING_TOKEN: ${TUNE_SERVING_TOKEN:?Set TUNE_SERVING_TOKEN}
+  volumes:
+    - ./.runtime/bases:/models:ro
+  networks: [internal]
+  user: "${TUNE_UID:?Set TUNE_UID}:${TUNE_GID:?Set TUNE_GID}"
+  read_only: true
+  tmpfs: ["/tmp:size=1200m,mode=1777"]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  cpus: 2
+  mem_limit: 5g
+  pids_limit: 96
+  restart: unless-stopped
+
+services:
+  postgres:
+    image: postgres:17-bookworm
+    environment:
+      POSTGRES_USER: finetune
+      POSTGRES_PASSWORD: ${TUNE_DB_PASSWORD:?Set TUNE_DB_PASSWORD}
+      POSTGRES_DB: finetune
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "finetune", "-d", "finetune"]
+      interval: 3s
+      retries: 20
+    networks: [internal]
+    cpus: 1
+    mem_limit: 1g
+    restart: unless-stopped
+
+  identity-db:
+    image: postgres:17-bookworm
+    environment:
+      POSTGRES_USER: identity
+      POSTGRES_PASSWORD: ${TUNE_IDENTITY_DB_PASSWORD:?Set TUNE_IDENTITY_DB_PASSWORD}
+      POSTGRES_DB: identity
+    volumes:
+      - identity-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "identity", "-d", "identity"]
+      interval: 3s
+      retries: 20
+    networks: [internal]
+    cpus: 0.75
+    mem_limit: 768m
+    restart: unless-stopped
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.2.5
+    command: start
+    environment:
+      KC_HOSTNAME: https://${TUNE_IDENTITY_DOMAIN:?Set TUNE_IDENTITY_DOMAIN}
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_HTTP_ENABLED: "true"
+      KC_PROXY_HEADERS: xforwarded
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://identity-db:5432/identity
+      KC_DB_USERNAME: identity
+      KC_DB_PASSWORD: ${TUNE_IDENTITY_DB_PASSWORD:?Set TUNE_IDENTITY_DB_PASSWORD}
+      KC_BOOTSTRAP_ADMIN_USERNAME: operator
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${TUNE_KEYCLOAK_ADMIN_PASSWORD:?Set the Keycloak bootstrap password}
+    depends_on:
+      identity-db:
+        condition: service_healthy
+    networks: [edge, internal]
+    cpus: 1
+    mem_limit: 1200m
+    restart: unless-stopped
+
+  api:
+    build:
+      context: .
+      target: api
+    image: finetune-control:1
+    command: ["uvicorn", "tune.api:create_app", "--factory", "--host", "0.0.0.0", "--port", "8001", "--no-access-log"]
+    environment:
+      TUNE_DATABASE_URL: postgresql://finetune:${TUNE_DB_PASSWORD:?Set TUNE_DB_PASSWORD}@postgres:5432/finetune
+      TUNE_OBJECT_ROOT: /workspace/object-store
+      TUNE_KEY_SECRET: ${TUNE_KEY_SECRET:?Set TUNE_KEY_SECRET}
+      TUNE_CPU_TOKEN: ${TUNE_CPU_TOKEN:?Set TUNE_CPU_TOKEN}
+      TUNE_GPU_TOKEN: ${TUNE_GPU_TOKEN:?Set TUNE_GPU_TOKEN}
+      TUNE_SERVING_TOKEN: ${TUNE_SERVING_TOKEN:?Set TUNE_SERVING_TOKEN}
+      TUNE_SERVING_URLS: http://serving-a:8002,http://serving-b:8002
+      TUNE_GPU_SERVING_SOCKET: /gpu-inference/gpu-inference.sock
+      TUNE_PUBLIC_URL: https://${TUNE_DOMAIN:?Set TUNE_DOMAIN}
+      TUNE_OIDC_ISSUER: https://${TUNE_IDENTITY_DOMAIN:?Set TUNE_IDENTITY_DOMAIN}/realms/finetune
+      TUNE_OIDC_INTERNAL: http://keycloak:8080/realms/finetune
+      TUNE_OIDC_SECRET: ${TUNE_OIDC_SECRET:-}
+      TUNE_GPU_TASKS: ${TUNE_GPU_TASKS:-}
+      TUNE_GPU_PRECISION: ${TUNE_GPU_PRECISION:-fp32}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./object-store:/workspace/object-store
+      - ./.runtime/workers:/gpu-inference:ro
+    networks: [edge, internal]
+    ports: ["127.0.0.1:8001:8001"]
+    user: "${TUNE_UID:?Set TUNE_UID}:${TUNE_GID:?Set TUNE_GID}"
+    read_only: true
+    tmpfs: ["/tmp:size=128m,mode=1777"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 1.5
+    mem_limit: 1g
+    restart: unless-stopped
+
+  serving-a:
+    <<: *serving
+  serving-b:
+    <<: *serving
+
+  gateway:
+    build:
+      context: .
+      target: gateway
+    image: finetune-gateway:1
+    environment:
+      TUNE_DOMAIN: ${TUNE_DOMAIN:?Set TUNE_DOMAIN}
+      TUNE_IDENTITY_DOMAIN: ${TUNE_IDENTITY_DOMAIN:?Set TUNE_IDENTITY_DOMAIN}
+    ports: ["80:80", "443:443", "443:443/udp"]
+    networks: [edge]
+    volumes:
+      - caddy-data:/data
+      - caddy-config:/config
+    cpus: 0.75
+    mem_limit: 256m
+    restart: unless-stopped
+
+networks:
+  edge: {}
+  internal:
+    internal: true
+
+volumes:
+  pgdata:
+  identity-data:
+  caddy-data:
+  caddy-config:

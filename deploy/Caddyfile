@@ -1,0 +1,26 @@
+{$TUNE_DOMAIN} {
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+	@private path /internal /internal/*
+	handle @private {
+		respond 404
+	}
+	@api path /auth/* /v1/* /openapi.json /healthz
+	handle @api {
+		reverse_proxy api:8001
+	}
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+}
+
+{$TUNE_IDENTITY_DOMAIN} {
+	reverse_proxy keycloak:8080
+}

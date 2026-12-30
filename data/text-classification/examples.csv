@@ -1,0 +1,17 @@
+text,target
+charged twice,billing
+need a receipt,billing
+wrong amount on invoice,billing
+refund is missing,billing
+card payment failed,billing
+billing date changed,billing
+unexpected renewal,billing
+tax on the invoice,billing
+password did not reset,access
+locked out of account,access
+login link expired,access
+2FA code did not arrive,access
+cannot sign in,access
+need to change my email,access
+authentication failed,access
+lost my recovery codes,access
