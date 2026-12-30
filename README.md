@@ -27,8 +27,6 @@ For a container preview, use the one-command launcher from the workspace root af
 
 The launcher builds the UI and serves it on port **8888**. Open the forwarded port and sign in with the preview password in `.runtime/local/preview-password`, then sign in or register inside Studio. Prepared neural tasks train on the GPU by default, while tabular tasks use CPU. State persists across restarts. Set `TUNE_DEVICE=cpu` for a CPU development run, `TUNE_PORT` to select a port, or `TUNE_WEB_HOST=127.0.0.1` to bind only to loopback.
 
-Choose **Balanced**, **Light**, or **Performance** when starting a non-LLM task. These presets set the row limit and the number of training epochs or tabular model fits. LLM fine-tuning uses **Quick**. Choose CPU or GPU when publishing a neural model and change the selection on the endpoint’s **Compute** tab. GPU predictions share the exclusive GPU slot with training and yield to queued training jobs. CPU inference is the default for new endpoints.
-
 Download the pinned model weights before using the seven neural tasks. Run the prep step online once; training and inference load weights from disk afterwards.
 
 ```bash
@@ -37,12 +35,6 @@ python scripts/dev.py --device cpu
 ```
 
 Use `--device gpu` on a dedicated CUDA host to assign prepared neural models to the exclusive GPU lane. To fetch individual model families, pass names such as `distilbert` and `t5` to `python -m tune.prefetch`. The local database and logs live under `.runtime/local`. Pass `--runtime /path/to/runtime` to locate them on another filesystem, or set `TUNE_DATABASE_URL` to use an existing PostgreSQL instance.
-
-## Authentication, privacy, and PII protection
-
-- **Account security:** Every workspace route requires an authenticated session (`HTTP 401`). Built-in registration and password sign-in (`POST /auth/register`, `POST /auth/login-password`) use salted `scrypt` (`N=16384`) hashing, constant-time anti-enumeration checks, 5-failure account lockout (`HTTP 429`), strict cross-user `404` isolation, password rotation with automatic revocation of other sessions, and optional Keycloak OIDC (`S256` PKCE).
-- **Consent and encrypted profile data:** Explicit consent is recorded in PostgreSQL (`user_consents`, `dataset_consents`) before account creation and dataset upload. Optional contact emails are encrypted at rest with AES-256-GCM (HKDF-SHA256 with owner AAD) and displayed masked only. Account erasure (`POST /auth/account/delete`) deletes user records, sessions, consents, and queues purging of projects, API keys, and paired devices.
-- **Automated PII scanning:** Preview rows are scanned automatically (`POST /v1/privacy/scan`) for email addresses, phone numbers, Social Security numbers, credit card numbers, and IPv4 addresses so sensitive columns can be excluded before validation and training.
 
 ## Distributed tabular training and paired devices
 
@@ -83,15 +75,6 @@ Each pairing code expires after ten minutes, is stored only as an HMAC-SHA256 di
 The GPU supervisor enforces hardware fencing under a host lock before claiming work and reconciles stale containers after interruptions. Each runner sandbox executes with a read-only root filesystem, no network access, CPU/memory/process limits, a strict deadline, and bounded temporary storage.
 
 Keep `TUNE_GPU_TASKS` empty until hardware qualification. Qualify one neural task at a time on a staging instance using `python scripts/demo.py --url https://<app-domain> --task <task>`, then add qualified task IDs to `TUNE_GPU_TASKS`.
-
-## Dataset and endpoint behavior
-
-- Synthetic demo datasets and templates for all nine tasks live in `data/` (see `data/README.md`).
-- Classification requires at least three distinct inputs per class so each class appears in training, validation, and test. Identical inputs stay together across splits, including shared QA passages and shared LLM prompts.
-- Image classification uses a JSONL manifest with `image_id` matching uploaded JPEG or PNG files; images are decoded under pixel limits and re-encoded to strip metadata before training.
-- Tabular models impute missing numeric values with the training median and one-hot encode categorical values (representing unseen categories as all-zero blocks).
-- Model selection uses the validation split; runs display held-out test metrics, baselines, example predictions, and SHA-256 provenance checksums. Artifacts use Safetensors, LoRA adapters, or reviewed skops pipelines.
-- Publishing creates a private endpoint served across two stateless CPU replicas with automatic failover. The built-in Playground uses the owner’s authenticated browser session, while external callers authenticate with endpoint-scoped bearer keys. Model version switches check the expected revision while preserving the endpoint URL, and every response returns the active `model_version_id`.
 
 ## Testing and verification
 
